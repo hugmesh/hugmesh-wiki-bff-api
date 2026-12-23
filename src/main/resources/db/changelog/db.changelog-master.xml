@@ -58,4 +58,5 @@
       selection are in the file's own header comment.
     -->
     <include file="db/changelog/007-restamp-default-domain.xml"/>
+    <include file="db/changelog/008-wiki-published-copy.xml"/>
 </databaseChangeLog>

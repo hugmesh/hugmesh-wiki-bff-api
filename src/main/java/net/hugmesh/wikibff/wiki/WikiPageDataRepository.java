@@ -65,9 +65,13 @@ public interface WikiPageDataRepository extends R2dbcRepository<WikiPage, String
             WHERE id = :id AND version = :expected""";
 
     /** Mark a page published (set {@code is_published = true, published_at = now()}) by its
-     *  primary key — same no-domain-predicate reasoning as {@link #UPDATE_BY_ID}. */
+     *  primary key — same no-domain-predicate reasoning as {@link #UPDATE_BY_ID}. It also
+     *  copies the title and rendered HTML into {@code published_title}/{@code published_html}
+     *  (changelog 008): an edit after a publish rewrites the live columns, and the offline
+     *  snapshot (issue #39) packs only this published copy. */
     String PUBLISH_BY_ID = """
-            UPDATE wiki_page SET is_published = true, published_at = now() \
+            UPDATE wiki_page SET is_published = true, published_at = now(), \
+            published_title = title, published_html = content_html \
             WHERE id = :id""";
 
     /** Delete ONE page by its primary key — the row the service already resolved in the

@@ -165,10 +165,14 @@ audit trail are all on `main`.
 ### Publish lifecycle
 
 A page starts as a **DRAFT** (`is_published=false`). An explicit
-`POST /bff/wiki/admin/pages/{slug}/publish` flips `is_published` and stamps `published_at`.
-Both go to the audit log. The future ZIM (re)build (🔭 planned) will package
-**only published pages** and use `published_at` to find pages republished since the last
-build.
+`POST /bff/wiki/admin/pages/{slug}/publish` flips `is_published`, stamps `published_at`
+and copies the page's title and rendered HTML into `published_title` and `published_html`
+(changelog 008). Both go to the audit log. An edit after a publish changes only the live
+columns, so the published copy keeps what was actually published until the next publish.
+The future ZIM (re)build (🔭 planned, issue #39) will package **only published pages**, from
+that published copy, and use `published_at` to find pages republished since the last build.
+Pages published before changelog 008 got the live copy as their published copy, because
+nothing recorded what their publish showed.
 
 ## Role model (platform cascade SUPERADMIN > ADMIN > MOD > USER)
 
