@@ -119,6 +119,41 @@ build:image:
     - docker push "$CI_REGISTRY_IMAGE:$TAG"
     - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG"
 
+# The offline snapshot job in snapshot/ (issue #39): Python standard library plus zim-tools
+# and a Postgres server for its fixture store.
+test:snapshot:
+  stage: test
+  image: python:3.13-slim
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    WIKI_SNAPSHOT_REQUIRE_TOOLS: "1"
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends zim-tools postgresql util-linux
+    - cd snapshot && python3 -I -m unittest discover -s tests -v
+
+# The snapshot job's image (snapshot/Dockerfile: run_snapshots.py + zim-tools + psql), pushed
+# beside this service's image as $CI_REGISTRY_IMAGE/snapshot. hugmesh-generator's
+# manifests/wiki-snapshot/cronjob.yaml runs it. It holds no credential: psql reads the
+# read-only login from the environment at run time.
+build:snapshot-image:
+  stage: build
+  tags: [hugmesh-x86, privileged]
+  needs: [test:snapshot]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - export TAG="${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - |
+      docker build --pull \
+        -t "$CI_REGISTRY_IMAGE/snapshot:$TAG" -t "$CI_REGISTRY_IMAGE/snapshot:$CI_COMMIT_REF_SLUG" snapshot/
+    - docker push "$CI_REGISTRY_IMAGE/snapshot:$TAG"
+    - docker push "$CI_REGISTRY_IMAGE/snapshot:$CI_COMMIT_REF_SLUG"
+
 # pentest:sca — MIGRATED from the inline `dependency-check` job to the centralized
 # `.pentest-sca` (OWASP Dependency-Check over this repo). The template's image,
 # script, NVD cache + SARIF/HTML/JSON artifacts are inherited; we keep allow_failure

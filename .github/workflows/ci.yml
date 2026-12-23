@@ -59,3 +59,23 @@ jobs:
           fi
           echo "maven settings: ${settings[*]:-none}"
           ./mvnw -B -ntp "${settings[@]}" clean verify
+
+  # The offline snapshot job in snapshot/ (issue #39): Python standard library plus zim-tools and a
+  # Postgres server for its fixture store. WIKI_SNAPSHOT_REQUIRE_TOOLS makes a missing tool a failure,
+  # not a skip.
+  snapshot:
+    name: Snapshot job tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install zim-tools and Postgres
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends zim-tools postgresql
+
+      - name: Run the snapshot tests
+        env:
+          WIKI_SNAPSHOT_REQUIRE_TOOLS: "1"
+        working-directory: snapshot
+        run: python3 -I -m unittest discover -s tests -v
