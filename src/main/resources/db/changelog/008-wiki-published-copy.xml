@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+    <!-- 008 — the PUBLISHED COPY of each page (issue #39).
+         An edit after a publish keeps is_published=true and rewrites title / content_html
+         (UPDATE_BY_ID), so the live columns can hold text nobody has published. The offline
+         snapshot (Tier 2, the ZIM build) must pack only what was published, so the publish
+         action now copies the page as it stands into these two columns, and the snapshot
+         export reads them instead of the live ones.
+         • published_title — the title at the last publish (null = never published).
+         • published_html  — content_html at the last publish (null = never published).
+         Nullable on purpose: a draft has no published copy. -->
+    <!-- The point just before the published copy exists, for the migration test. -->
+    <changeSet id="008-tag-pre-published-copy" author="hugmesh">
+        <tagDatabase tag="pre-published-copy"/>
+    </changeSet>
+    <changeSet id="008-wiki-published-copy" author="hugmesh">
+        <addColumn tableName="wiki_page">
+            <column name="published_title" type="varchar(512)"/>
+            <column name="published_html" type="varchar(2097152)"/>
+        </addColumn>
+    </changeSet>
+    <!-- Pages published before this change have no record of what their publish showed.
+         The closest available copy is the page as it stands, so they get that; the next
+         publish of such a page replaces it with an exact copy. -->
+    <changeSet id="008-wiki-published-copy-backfill" author="hugmesh">
+        <update tableName="wiki_page">
+            <column name="published_title" valueComputed="title"/>
+            <column name="published_html" valueComputed="content_html"/>
+            <where>is_published = true AND published_html IS NULL</where>
+        </update>
+        <!-- Nothing to undo: rolling back 008-wiki-published-copy drops both columns. Without
+             this, a rollback to an earlier tag (the 007 cut-over test rolls back) would stop
+             here with "no inverse" for an update. -->
+        <rollback/>
+    </changeSet>
+</databaseChangeLog>
