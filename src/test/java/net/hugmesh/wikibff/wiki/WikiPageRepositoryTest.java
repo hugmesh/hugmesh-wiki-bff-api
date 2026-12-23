@@ -5,12 +5,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.r2dbc.test.autoconfigure.DataR2dbcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.r2dbc.core.DatabaseClient;
 import reactor.core.publisher.Flux;
 import net.hugmesh.commons.testsupport.PostgresTestSupport;
 import net.hugmesh.wikibff.support.TestDatabaseConfig;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,6 +41,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WikiPageRepositoryTest extends PostgresTestSupport {
 
     @Autowired WikiPageRepository repo;
+    @Autowired DatabaseClient db;
+
+    /** The published copy (changelog 008), read straight from the table: the entity does not
+     *  carry it, only the offline snapshot export reads it. */
+    private Map<String, Object> publishedCopy(String id) {
+        return db.sql("SELECT published_title, published_html FROM wiki_page WHERE id = :id")
+                .bind("id", id).fetch().one().block();
+    }
 
     /** Unique-per-test keys so the shared @DataR2dbcTest context's rows from sibling
      *  tests never bleed into a count. */
@@ -92,6 +102,33 @@ class WikiPageRepositoryTest extends PostgresTestSupport {
             assertThat(pub).isNotNull();
             assertThat(pub.published()).isTrue();
             assertThat(pub.publishedAt()).isNotNull();
+        }
+
+        @Test
+        void publishById_copiesThePageAsItStands_andALaterEditLeavesTheCopy() {
+            String s = slug("us-published-copy");
+            WikiPage created = repo.create(s, "T1", "a", "<p>a</p>", "author-1", "brandx").block();
+            Map<String, Object> draft = publishedCopy(created.id());
+            assertThat(draft.get("published_title")).isNull();
+            assertThat(draft.get("published_html")).isNull();
+
+            repo.publishById(created.id()).block();
+            assertThat(publishedCopy(created.id()))
+                    .containsEntry("published_title", "T1")
+                    .containsEntry("published_html", "<p>a</p>");
+
+            // An edit after the publish changes the live columns only.
+            repo.updateById(created.id(), "T2", "b", "<p>b</p>", "author-2", 1L).block();
+            assertThat(repo.findBySlug(s, "brandx").block().contentHtml()).isEqualTo("<p>b</p>");
+            assertThat(publishedCopy(created.id()))
+                    .containsEntry("published_title", "T1")
+                    .containsEntry("published_html", "<p>a</p>");
+
+            // Publishing again takes the edit.
+            repo.publishById(created.id()).block();
+            assertThat(publishedCopy(created.id()))
+                    .containsEntry("published_title", "T2")
+                    .containsEntry("published_html", "<p>b</p>");
         }
 
         @Test
