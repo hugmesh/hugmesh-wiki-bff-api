@@ -107,7 +107,7 @@ flowchart LR
 | Tier | What | Owner | State |
 | --- | --- | --- | --- |
 | **1 — WRITE** | `wiki_page` Postgres content store (markdown authored, HTML rendered at write). Versioned, audited, per-domain. | **this repo** | ✅ shipped |
-| **2 — (RE)BUILD** | a CronJob renders the store → packages a ZIM (zim-tools, multi-arch) to a snapshots PVC | out of repo | 🔭 planned |
+| **2 — (RE)BUILD** | a CronJob renders the store → packages a ZIM (zim-tools, multi-arch) to a snapshots PVC | job and image: this repo ([`snapshot/`](snapshot/README.md)); CronJob and PVC: hugmesh-generator | 🚧 job built, CronJob pending |
 | **3 — READ** | `kiwix-serve` mounts the PVC read-only and serves it (never the write path) | out of repo | 🔭 planned |
 
 The tiers fail **independently**. A `kiwix-serve` outage never blocks an author from
@@ -959,10 +959,12 @@ through, rather than deleted from the history:
 The items below are future work unless marked ✅. **None of the 🔭 items is shipped in this
 repo.**
 
-- 🔭 **TIER 2 — ZIM (re)build CronJob** (out of repo): reads the `wiki_page` store and
-  packages only published pages into a ZIM using zim-tools (multi-arch), writing the
-  result to a snapshots PVC. The `is_published` and `published_at` columns already on
-  `main` are the intended feed for this job.
+- 🚧 **TIER 2 — ZIM (re)build job** (#39, split like tube-bff-api's `downloader/`): the
+  export, the ZIM build and the job's image are in this repo under
+  [`snapshot/`](snapshot/README.md) and tested against a fixture store; every test
+  snapshot passes `zimcheck`. It packs only each page's published copy (changelog 008).
+  The CronJob, the snapshots volume and the read-only database login belong to
+  hugmesh-generator and are not on its `main` yet.
 - 🔭 **TIER 3 — `kiwix-serve` read path** (out of repo): mounts the PVC read-only and
   serves it (never the write path). Kiwix has no native auth, so the gateway is its
   authorization.
