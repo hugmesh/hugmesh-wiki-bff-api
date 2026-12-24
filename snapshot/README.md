@@ -10,7 +10,7 @@ Who owns what (decided on #39, the same split as tube-bff-api's `downloader/`):
 | Part | Where |
 | --- | --- |
 | The export, the ZIM build, the image (`snapshot/`) | this repo |
-| The CronJob, the snapshots volume, the read-only database login, the Argo CD Application | hugmesh-generator (`specs/cluster/manifests/wiki-snapshot/`) |
+| The CronJob, the snapshots volume, the read-only database login | hugmesh-generator (`specs/cluster/manifests/wiki-bff-api/wiki-snapshot-*.yaml`, hugmesh-generator#1672) |
 
 ## One run
 

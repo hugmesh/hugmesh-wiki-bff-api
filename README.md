@@ -107,7 +107,7 @@ flowchart LR
 | Tier | What | Owner | State |
 | --- | --- | --- | --- |
 | **1 — WRITE** | `wiki_page` Postgres content store (markdown authored, HTML rendered at write). Versioned, audited, per-domain. | **this repo** | ✅ shipped |
-| **2 — (RE)BUILD** | a CronJob renders the store → packages a ZIM (zim-tools, multi-arch) to a snapshots PVC | job and image: this repo ([`snapshot/`](snapshot/README.md)); CronJob and PVC: hugmesh-generator | 🚧 job built, CronJob pending |
+| **2 — (RE)BUILD** | a CronJob renders the store → packages a ZIM (zim-tools, multi-arch) to a snapshots PVC | job and image: this repo ([`snapshot/`](snapshot/README.md)); CronJob and PVC: hugmesh-generator | 🚧 built, not yet run on a live mesh |
 | **3 — READ** | `kiwix-serve` mounts the PVC read-only and serves it (never the write path) | out of repo | 🔭 planned |
 
 The tiers fail **independently**. A `kiwix-serve` outage never blocks an author from
@@ -967,8 +967,10 @@ repo.**
   export, the ZIM build and the job's image are in this repo under
   [`snapshot/`](snapshot/README.md) and tested against a fixture store; every test
   snapshot passes `zimcheck`. It packs only each page's published copy (changelog 008).
-  The CronJob, the snapshots volume and the read-only database login belong to
-  hugmesh-generator and are not on its `main` yet.
+  The nightly CronJob, the `wiki-snapshots` volume and the read-only database login
+  (`wikibff_snapshot`) are on hugmesh-generator's `main` (hugmesh-generator#1672, under
+  `specs/cluster/manifests/wiki-bff-api/`). Still to confirm on a live mesh: the image
+  build, the operator's `snapshot_password` in Vault on existing clusters, and a first run.
 - 🔭 **TIER 3 — `kiwix-serve` read path** (out of repo): mounts the PVC read-only and
   serves it (never the write path). Kiwix has no native auth, so the gateway is its
   authorization.
