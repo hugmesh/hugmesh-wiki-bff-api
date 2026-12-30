@@ -108,7 +108,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | **1 — WRITE** | `wiki_page` Postgres content store (markdown authored, HTML rendered at write). Versioned, audited, per-domain. | **this repo** | ✅ shipped |
 | **2 — (RE)BUILD** | a CronJob renders the store → packages a ZIM (zim-tools, multi-arch) to a snapshots PVC | job and image: this repo ([`snapshot/`](snapshot/README.md)); CronJob and PVC: hugmesh-generator | 🚧 built, not yet run on a live mesh |
-| **3 — READ** | `kiwix-serve` mounts the PVC read-only and serves it (never the write path) | out of repo | 🔭 planned |
+| **3 — READ** | one `kiwix-serve` per brand mounts that brand's snapshot folder read-only and serves it (never the write path) | hugmesh-generator (`manifests/wiki-kiwix/`, hugmesh-generator#1746) | 🚧 built, ships dark until brands are listed |
 
 The tiers fail **independently**. A `kiwix-serve` outage never blocks an author from
 editing. A BFF outage leaves readers on the last successfully published ZIM.
@@ -971,9 +971,16 @@ repo.**
   (`wikibff_snapshot`) are on hugmesh-generator's `main` (hugmesh-generator#1672, under
   `specs/cluster/manifests/wiki-bff-api/`). Still to confirm on a live mesh: the image
   build, the operator's `snapshot_password` in Vault on existing clusters, and a first run.
-- 🔭 **TIER 3 — `kiwix-serve` read path** (out of repo): mounts the PVC read-only and
-  serves it (never the write path). Kiwix has no native auth, so the gateway is its
-  authorization.
+- 🚧 **TIER 3 — `kiwix-serve` read path** (#40, out of repo): one kiwix-serve per brand,
+  each mounting only its own brand's snapshot folder read-only (never the write path), so
+  no server can hand one brand's readers another brand's pages. Kiwix has no native auth,
+  so the fe-gateway is its authorization: `/wiki/offline/**` on a brand's domain goes to
+  that brand's server only, behind the gateway's `/wiki/**` ROLE_WIKI rule, and a
+  NetworkPolicy admits no other caller. The base, the per-brand ApplicationSet and the
+  gateway route are on hugmesh-generator's `main` (hugmesh-generator#1746:
+  `specs/cluster/manifests/wiki-kiwix/`, `specs/cluster/apps/34e-wiki-kiwix.yaml`, the
+  gateway chart's `wikiOfflineBrands`). It ships dark: nothing writes the brand list yet.
+  Still to do: that writer, and a first read on a live mesh.
 - ✅ **[`hugmesh-wiki-ui`](https://github.com/hugmesh/hugmesh-wiki-ui)** (out of repo,
   shipped on main): the paired Angular client — ng-openapi-gen typed client generated from
   this repo's committed `openapi.json`, native-federation remote, Playwright/BDD e2e
@@ -1002,8 +1009,9 @@ boundaries of this repo, not unfinished code in it:
   BFF service; no Kubernetes CronJob manifest or `zim-tools` invocation exists here. The
   Tier 2/3 entries above describe planned external jobs and deployments, not code in this
   repository.
-- **Tier 3 (`kiwix-serve` devops config) is not in this repo.** Same as above: it is purely
-  a downstream consumer of the Tier 1 content this service produces.
+- **Tier 3 (`kiwix-serve` devops config) is not in this repo.** It lives in hugmesh-generator
+  (hugmesh-generator#1746) and is purely a downstream consumer of the Tier 1 content this
+  service produces.
 - **`hugmesh-wiki-ui` (the paired Angular frontend) is a separate repository.** This
   service exposes an OpenAPI contract at `/v3/api-docs` for it to consume, but no UI code
   lives here.
