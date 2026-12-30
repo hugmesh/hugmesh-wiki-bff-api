@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+    <!-- 009 — the offline wiki's controls and last results, one row per brand
+         (hugmesh-generator#1607).
+
+         Two writers, each owning its own columns:
+         • this service (the admin console's wiki page): the schedule (nightly, nightly_hour_utc,
+           after_publishes), retention (keep_snapshots), and the two requests
+           (rebuild_requested_*, rollback_requested_*).
+         • the snapshot job (snapshot/run_snapshots.py, login wikibff_snapshot): everything
+           starting last_, the snapshots list, and clearing the two requests once it has acted
+           on them. Its grants are column-level (hugmesh-generator's
+           wiki-snapshot-db-role-job.yaml), so it can never change the schedule.
+
+         The job never calls this service: it reads this table and wiki_page directly, so a
+         stopped BFF does not stop the nightly build, and the BFF never needs Kubernetes rights
+         to start a Job. A missing row means the defaults below (nightly at 03:00 UTC, keep 3).
+
+         nightly_hour_utc and keep_snapshots are CHECK-constrained here as well as in the API,
+         because the job trusts what it reads. -->
+    <changeSet id="009-wiki-snapshot-state" author="hugmesh">
+        <createTable tableName="wiki_snapshot_state">
+            <column name="domain" type="varchar(64)">
+                <constraints primaryKey="true" primaryKeyName="pk_wiki_snapshot_state"/>
+            </column>
+            <column name="nightly" type="boolean" defaultValueBoolean="true">
+                <constraints nullable="false"/>
+            </column>
+            <column name="nightly_hour_utc" type="smallint" defaultValueNumeric="3">
+                <constraints nullable="false"/>
+            </column>
+            <column name="after_publishes" type="integer"/>
+            <column name="keep_snapshots" type="smallint" defaultValueNumeric="3">
+                <constraints nullable="false"/>
+            </column>
+            <column name="rebuild_requested_at" type="timestamp with time zone"/>
+            <column name="rebuild_requested_by" type="varchar(255)"/>
+            <column name="rollback_requested_file" type="varchar(255)"/>
+            <column name="rollback_requested_at" type="timestamp with time zone"/>
+            <column name="rollback_requested_by" type="varchar(255)"/>
+            <column name="last_attempt_at" type="timestamp with time zone"/>
+            <column name="last_outcome" type="varchar(16)"/>
+            <column name="last_duration_ms" type="bigint"/>
+            <column name="last_built_at" type="timestamp with time zone"/>
+            <column name="last_file" type="varchar(255)"/>
+            <column name="last_pages" type="integer"/>
+            <column name="last_attachments" type="integer"/>
+            <column name="last_size_bytes" type="bigint"/>
+            <column name="last_sha256" type="varchar(64)"/>
+            <column name="last_failure_at" type="timestamp with time zone"/>
+            <column name="last_failure_reason" type="varchar(500)"/>
+            <column name="current_file" type="varchar(255)"/>
+            <column name="snapshots_json" type="varchar(16384)"/>
+            <column name="updated_at" type="timestamp with time zone" defaultValueComputed="now()">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <sql>
+            ALTER TABLE wiki_snapshot_state
+              ADD CONSTRAINT ck_wiki_snapshot_state_hour CHECK (nightly_hour_utc BETWEEN 0 AND 23),
+              ADD CONSTRAINT ck_wiki_snapshot_state_keep CHECK (keep_snapshots BETWEEN 1 AND 10),
+              ADD CONSTRAINT ck_wiki_snapshot_state_after CHECK (after_publishes IS NULL OR after_publishes BETWEEN 1 AND 1000),
+              ADD CONSTRAINT ck_wiki_snapshot_state_outcome CHECK (last_outcome IS NULL OR last_outcome IN ('built', 'unchanged', 'failed', 'rolled_back'))
+        </sql>
+        <rollback>
+            <dropTable tableName="wiki_snapshot_state"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
