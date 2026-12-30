@@ -28,6 +28,35 @@ A brand that fails is reported and the others still run; the run then exits 1. E
 keeps its last good snapshot. One JSON line per brand goes to stdout
 (`built`, `unchanged` or `failed`).
 
+## Controls: what runs when (hugmesh-generator#1607)
+
+The CronJob starts the job every ten minutes. Each run reads `plan.sql`, which says which
+brands are due from their row in `wiki_snapshot_state` (wiki-bff changelog 009) and
+`wiki_page`:
+
+| Due because | Set by |
+| --- | --- |
+| Rebuild now was pressed (`rebuild_requested_at`) | the admin console, `POST /bff/wiki/admin/offline/rebuild` |
+| the brand's nightly hour (UTC, default 03:00) passed since the job last looked | the schedule, `PUT /bff/wiki/admin/offline/schedule` |
+| N publishes since the job last looked (`after_publishes`, off by default) | the schedule |
+| a roll-back to a kept snapshot was asked for (`rollback_requested_file`) | `POST /bff/wiki/admin/offline/rollback` |
+
+A brand with no row takes the defaults (nightly at 03:00 UTC, keep 3). A run with nothing
+due exits after that one query. After each brand, `report.sql` writes the result back to the
+brand's row: the outcome and its duration, the last good build (file, pages, attachments,
+size, checksum), the last failure and its reason, the snapshot readers are served
+(`current_file`) and the kept snapshots (`snapshots_json`). It clears a request only when the
+request was made before the run started. The job's login may write only those columns
+(column grants in hugmesh-generator's `wiki-snapshot-db-role-job.yaml`), never the schedule.
+
+A brand is reported `unchanged`, and not rebuilt, when its export is the one any kept
+snapshot was built from. So after a roll-back, readers keep the snapshot an admin chose until
+something new is published.
+
+Before wiki-bff has created `wiki_snapshot_state`, or when the plan cannot be read, the job
+falls back to the old rule: every brand, in the run that starts in the first ten minutes of
+`WIKI_SNAPSHOT_FALLBACK_HOUR` (UTC).
+
 ## The export (what goes into a snapshot)
 
 Brand-aware and published-only:
@@ -70,12 +99,14 @@ two links are replaced atomically, so a reader never sees a half-written file. T
 | --- | --- |
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` or `PGPASSFILE`, `PGSSLMODE`, `PGSSLROOTCERT` | the read-only login, read by `psql` |
 | `WIKI_SNAPSHOT_DIR` | the snapshots volume, default `/snapshots` |
-| `WIKI_SNAPSHOT_DOMAINS` | comma-separated brands; default every brand with a published page |
-| `WIKI_SNAPSHOT_KEEP` | snapshots kept per brand, default 3 |
+| `WIKI_SNAPSHOT_DOMAINS` | comma-separated brands to build now whatever the plan says (a manual run); default: the plan |
+| `WIKI_SNAPSHOT_KEEP` | snapshots kept per brand when its row sets none, default 3 |
+| `WIKI_SNAPSHOT_FALLBACK_HOUR` | the UTC hour of the no-plan fallback run, default 3 |
 | `WIKI_SNAPSHOT_LANGUAGE` | ISO 639-3 language of the pages, default `eng` |
 | `WIKI_SNAPSHOT_WORK_DIR` | scratch space for the export and the HTML tree, default the temp dir |
 
-The login needs only `SELECT` on `wiki_page` and `wiki_attachment`.
+The login needs `SELECT` on `wiki_page` and `wiki_attachment`, and `SELECT` plus column
+`INSERT`/`UPDATE` on the job's own columns of `wiki_snapshot_state`.
 
 ## Known limits
 

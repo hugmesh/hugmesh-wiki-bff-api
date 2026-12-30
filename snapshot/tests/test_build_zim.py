@@ -20,6 +20,10 @@ sys.path.insert(0, str(HERE))
 import build_zim  # noqa: E402
 import run_snapshots  # noqa: E402
 
+import datetime as dt  # noqa: E402
+
+FALLBACK_NOW = dt.datetime(2026, 12, 30, 3, 4, tzinfo=dt.timezone.utc)
+
 HAVE_ZIM = all(shutil.which(t) for t in ("zimwriterfs", "zimcheck", "zimdump"))
 # CI sets this so a missing tool fails the run instead of quietly skipping the tests.
 REQUIRE_TOOLS = os.environ.get("WIKI_SNAPSHOT_REQUIRE_TOOLS") == "1"
@@ -133,8 +137,11 @@ class ExportTest(unittest.TestCase):
     def run_job(self, snaps, **env):
         base = {"WIKI_SNAPSHOT_DIR": str(snaps)}
         base.update(env)
+        # This store has no wiki_snapshot_state (an older wiki BFF), so the job falls back to
+        # one run a night; pin the clock inside that run's ten minutes.
         return run_snapshots.run(base, psql=["psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1",
-                                             "-h", str(self.sock), "-U", "postgres", "-d", "postgres"])
+                                             "-h", str(self.sock), "-U", "postgres", "-d", "postgres"],
+                                 now=FALLBACK_NOW)
 
     def test_job_finds_every_brand_with_published_pages(self):
         psql = ["psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", str(self.sock), "-U", "postgres", "-d", "postgres"]

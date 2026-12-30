@@ -10,6 +10,9 @@
     "description" : "Generated server url"
   } ],
   "tags" : [ {
+    "name" : "Wiki Offline",
+    "description" : "The offline wiki (kiwix-serve snapshots): status, Rebuild now, schedule, retention and roll-back"
+  }, {
     "name" : "Wiki Access",
     "description" : "Wiki grant/timeout/ban overlay (wiki_access): grant/timeout/ban/restore (WIKI_WRITE), list-all/history (WIKI_MANAGE). Domain-scoped; enforced at request time by WikiAccessGuard."
   }, {
@@ -103,6 +106,44 @@
           },
           "500" : {
             "description" : "Unexpected server error."
+          }
+        }
+      }
+    },
+    "/bff/wiki/admin/offline/schedule" : {
+      "put" : {
+        "tags" : [ "Wiki Offline" ],
+        "summary" : "Save the nightly build's hour (UTC) or turn it off, the optional rebuild after N publishes, and how many snapshots are kept.",
+        "operationId" : "wikiOfflineSchedule",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ScheduleUpdate"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The status with the new settings.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "A setting is out of range, or a SUPERADMIN named no known brand."
+          },
+          "401" : {
+            "description" : "No valid JWT present in the request."
+          },
+          "403" : {
+            "description" : "Caller does not hold ADMIN or SUPERADMIN role."
           }
         }
       }
@@ -256,6 +297,84 @@
           },
           "500" : {
             "description" : "Unexpected server error"
+          }
+        }
+      }
+    },
+    "/bff/wiki/admin/offline/rollback" : {
+      "post" : {
+        "tags" : [ "Wiki Offline" ],
+        "summary" : "Serve a kept snapshot again. The job switches readers to it at its next run, and keeps serving it until something new is published.",
+        "operationId" : "wikiOfflineRollback",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RollbackRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The status, with the roll-back shown as waiting.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "The file is not one of the brand's kept snapshots, or a SUPERADMIN named no known brand."
+          },
+          "401" : {
+            "description" : "No valid JWT present in the request."
+          },
+          "403" : {
+            "description" : "Caller does not hold ADMIN or SUPERADMIN role."
+          },
+          "409" : {
+            "description" : "Readers are already served that snapshot."
+          }
+        }
+      }
+    },
+    "/bff/wiki/admin/offline/rebuild" : {
+      "post" : {
+        "tags" : [ "Wiki Offline" ],
+        "summary" : "Rebuild now: the snapshot job builds the brand at its next run, or reports it unchanged when nothing was published since a kept snapshot.",
+        "operationId" : "wikiOfflineRebuild",
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RebuildRequest"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "200" : {
+            "description" : "The status, with the rebuild shown as waiting.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "A SUPERADMIN named no known brand."
+          },
+          "401" : {
+            "description" : "No valid JWT present in the request."
+          },
+          "403" : {
+            "description" : "Caller does not hold ADMIN or SUPERADMIN role."
           }
         }
       }
@@ -676,6 +795,44 @@
         }
       }
     },
+    "/bff/wiki/admin/offline" : {
+      "get" : {
+        "tags" : [ "Wiki Offline" ],
+        "summary" : "The offline wiki's last snapshot, schedule, waiting requests and kept snapshots. ADMIN: own brand. SUPERADMIN: the brand named in targetDomain.",
+        "operationId" : "wikiOfflineStatus",
+        "parameters" : [ {
+          "name" : "targetDomain",
+          "in" : "query",
+          "required" : false,
+          "schema" : {
+            "maxLength" : 64,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "description" : "The brand's offline wiki status.",
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400" : {
+            "description" : "A SUPERADMIN named no known brand."
+          },
+          "401" : {
+            "description" : "No valid JWT present in the request."
+          },
+          "403" : {
+            "description" : "Caller does not hold ADMIN or SUPERADMIN role."
+          }
+        }
+      }
+    },
     "/bff/wiki/admin/pages/{slug}/attachments/{filename}" : {
       "delete" : {
         "tags" : [ "Wiki Attachments" ],
@@ -844,6 +1001,190 @@
           }
         }
       },
+      "ScheduleUpdate" : {
+        "type" : "object",
+        "properties" : {
+          "nightly" : {
+            "type" : "boolean"
+          },
+          "nightlyHourUtc" : {
+            "maximum" : 23,
+            "minimum" : 0,
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "afterPublishes" : {
+            "maximum" : 1000,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "keepSnapshots" : {
+            "maximum" : 10,
+            "minimum" : 1,
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "targetDomain" : {
+            "maxLength" : 64,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        }
+      },
+      "Attempt" : {
+        "type" : "object",
+        "properties" : {
+          "at" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "outcome" : {
+            "type" : "string"
+          },
+          "durationMs" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        }
+      },
+      "Build" : {
+        "type" : "object",
+        "properties" : {
+          "builtAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "file" : {
+            "type" : "string"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "attachments" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "sha256" : {
+            "type" : "string"
+          }
+        }
+      },
+      "Failure" : {
+        "type" : "object",
+        "properties" : {
+          "at" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        }
+      },
+      "Schedule" : {
+        "type" : "object",
+        "properties" : {
+          "nightly" : {
+            "type" : "boolean"
+          },
+          "nightlyHourUtc" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "afterPublishes" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "keepSnapshots" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
+      "Snapshot" : {
+        "type" : "object",
+        "properties" : {
+          "file" : {
+            "type" : "string"
+          },
+          "builtAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "pages" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "sizeBytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "current" : {
+            "type" : "boolean"
+          }
+        }
+      },
+      "Status" : {
+        "type" : "object",
+        "properties" : {
+          "domain" : {
+            "type" : "string"
+          },
+          "readerPath" : {
+            "type" : "string"
+          },
+          "publishedPages" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "lastBuild" : {
+            "$ref" : "#/components/schemas/Build"
+          },
+          "currentFile" : {
+            "type" : "string"
+          },
+          "lastAttempt" : {
+            "$ref" : "#/components/schemas/Attempt"
+          },
+          "lastFailure" : {
+            "$ref" : "#/components/schemas/Failure"
+          },
+          "schedule" : {
+            "$ref" : "#/components/schemas/Schedule"
+          },
+          "nextScheduledAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "publishesSinceAttempt" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "rebuildRequestedAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "rollbackRequestedFile" : {
+            "type" : "string"
+          },
+          "snapshots" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Snapshot"
+            }
+          },
+          "jobCheckMinutes" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "CreatePage" : {
         "required" : [ "contentMarkdown", "slug", "title" ],
         "type" : "object",
@@ -861,6 +1202,32 @@
           },
           "contentMarkdown" : {
             "maxLength" : 1048576,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        }
+      },
+      "RollbackRequest" : {
+        "required" : [ "file" ],
+        "type" : "object",
+        "properties" : {
+          "file" : {
+            "minLength" : 1,
+            "pattern" : "^[a-z0-9][a-z0-9.-]{0,62}_wiki_[0-9]{8}T[0-9]{6}Z\\.zim$",
+            "type" : "string"
+          },
+          "targetDomain" : {
+            "maxLength" : 64,
+            "minLength" : 0,
+            "type" : "string"
+          }
+        }
+      },
+      "RebuildRequest" : {
+        "type" : "object",
+        "properties" : {
+          "targetDomain" : {
+            "maxLength" : 64,
             "minLength" : 0,
             "type" : "string"
           }

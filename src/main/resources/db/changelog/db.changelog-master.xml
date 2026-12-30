@@ -59,4 +59,8 @@
     -->
     <include file="db/changelog/007-restamp-default-domain.xml"/>
     <include file="db/changelog/008-wiki-published-copy.xml"/>
+    <!-- 009 — the offline wiki's schedule, requests and last results, one row per brand
+         (hugmesh-generator#1607). Written by this service (schedule, requests) and by the
+         snapshot job (results), each to its own columns. -->
+    <include file="db/changelog/009-wiki-snapshot-state.xml"/>
 </databaseChangeLog>

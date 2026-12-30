@@ -14,7 +14,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends zim-tools postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-COPY export.sql build_zim.py run_snapshots.py /opt/wiki-snapshot/
+COPY export.sql plan.sql report.sql build_zim.py run_snapshots.py /opt/wiki-snapshot/
 
 # Non-root. The snapshots volume the CronJob mounts must be writable by this uid.
 RUN useradd --system --uid 10001 --no-create-home wikisnap
