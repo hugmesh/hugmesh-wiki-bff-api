@@ -42,7 +42,8 @@ class WikiOfflineControllerTest {
     @MockitoBean ReactiveJwtDecoder jwtDecoder;
 
     private static final WikiOfflineDto.Status STATUS = new WikiOfflineDto.Status("brandx", "/wiki/offline/", 0,
-            null, null, null, null, new WikiOfflineDto.Schedule(true, 3, null, 3), null, 0, null, null, List.of(), 10);
+            null, null, null, null, new WikiOfflineDto.Schedule(true, 3, null, 3), null, 0, null, null, List.of(), 10,
+            "/wiki/offline/download", new WikiOfflineDto.Reader("not_checked", null), null, null);
 
     @BeforeEach
     void setUp() {

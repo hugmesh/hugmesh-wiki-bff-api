@@ -115,6 +115,13 @@ app:
   wiki:
     attachment:
       max-bytes: "${APP_WIKI_ATTACHMENT_MAX_BYTES:26214400}"
+    # The offline wiki (hugmesh-generator#1607). reader-health-url: the reader's health port
+    # (http://host:8081), which answers /ready/<brand> for the admin console; empty = not
+    # asked. alert-after-hours: past this long with no working rebuild, the console warns and
+    # an hourly "[wiki-offline] ALERT" line is logged (WikiOfflineWatch).
+    offline:
+      reader-health-url: "${APP_WIKI_OFFLINE_READER_HEALTH_URL:}"
+      alert-after-hours: "${APP_WIKI_OFFLINE_ALERT_AFTER_HOURS:48}"
 
   # Per-brand Casdoor issuers for multi-tenant mode. OPT-IN: empty = single-issuer.
   # Format: comma-separated issuerUri=domainName pairs.

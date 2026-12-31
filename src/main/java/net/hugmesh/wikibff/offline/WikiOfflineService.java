@@ -47,6 +47,12 @@ public class WikiOfflineService {
     /** Where members read the offline copy on their brand's domain (the fe-gateway route). */
     public static final String READER_PATH = "/wiki/offline/";
 
+    /** Where members download it as one file (the reader's own address, behind the same route). */
+    public static final String DOWNLOAD_PATH = "/wiki/offline/download";
+
+    /** The default limit past which the console warns that no rebuild has worked. */
+    public static final int DEFAULT_ALERT_AFTER_HOURS = 48;
+
     private static final Pattern SNAPSHOT_FILE = Pattern.compile(WikiOfflineDto.SNAPSHOT_FILE_PATTERN);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final TypeReference<List<Map<String, Object>>> LIST_OF_MAPS = new TypeReference<>() { };
@@ -55,19 +61,30 @@ public class WikiOfflineService {
     private final PrincipalDomain principalDomain;
     private final Clock clock;
     private final int jobCheckMinutes;
+    private final WikiReaderHealth reader;
+    private final int alertAfterHours;
 
     @Autowired
     public WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
-                              @Value("${app.wiki.offline.job-check-minutes:10}") int jobCheckMinutes) {
-        this(states, principalDomain, Clock.systemUTC(), jobCheckMinutes);
+                              @Value("${app.wiki.offline.job-check-minutes:10}") int jobCheckMinutes,
+                              WikiReaderHealth reader,
+                              @Value("${app.wiki.offline.alert-after-hours:48}") int alertAfterHours) {
+        this(states, principalDomain, Clock.systemUTC(), jobCheckMinutes, reader, alertAfterHours);
     }
 
     WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
                        Clock clock, int jobCheckMinutes) {
+        this(states, principalDomain, clock, jobCheckMinutes, null, DEFAULT_ALERT_AFTER_HOURS);
+    }
+
+    WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
+                       Clock clock, int jobCheckMinutes, WikiReaderHealth reader, int alertAfterHours) {
         this.states = states;
         this.principalDomain = principalDomain;
         this.clock = clock;
         this.jobCheckMinutes = jobCheckMinutes;
+        this.reader = reader;
+        this.alertAfterHours = Math.max(1, alertAfterHours);
     }
 
     /**
@@ -82,8 +99,9 @@ public class WikiOfflineService {
                 .defaultIfEmpty(WikiSnapshotState.defaults(domain))
                 .flatMap(state -> Mono.zip(
                                 states.countPublished(domain).defaultIfEmpty(0L),
-                                states.countPublishesSince(domain, since(state.lastAttemptAt())).defaultIfEmpty(0L))
-                        .map(counts -> toStatus(state, counts.getT1(), counts.getT2()))));
+                                states.countPublishesSince(domain, since(state.lastAttemptAt())).defaultIfEmpty(0L),
+                                readerOf(domain))
+                        .map(t -> toStatus(state, t.getT1(), t.getT2(), t.getT3()))));
     }
 
     /**
@@ -155,6 +173,11 @@ public class WikiOfflineService {
     // ── helpers ─────────────────────────────────────────────────────────
 
     WikiOfflineDto.Status toStatus(WikiSnapshotState s, long published, long publishesSince) {
+        return toStatus(s, published, publishesSince, new WikiOfflineDto.Reader("not_checked", null));
+    }
+
+    WikiOfflineDto.Status toStatus(WikiSnapshotState s, long published, long publishesSince,
+                                   WikiOfflineDto.Reader readerSaid) {
         WikiOfflineDto.Build build = s.lastBuiltAt() == null ? null
                 : new WikiOfflineDto.Build(s.lastBuiltAt(), s.lastFile(), s.lastPages(), s.lastAttachments(),
                         s.lastSizeBytes(), s.lastSha256());
@@ -166,7 +189,46 @@ public class WikiOfflineService {
                 s.nightly(), s.nightlyHourUtc(), s.afterPublishes(), s.keepSnapshots());
         return new WikiOfflineDto.Status(s.domain(), READER_PATH, published, build, s.currentFile(),
                 attempt, failure, schedule, nextScheduled(s), publishesSince,
-                s.rebuildRequestedAt(), s.rollbackRequestedFile(), snapshots(s), jobCheckMinutes);
+                s.rebuildRequestedAt(), s.rollbackRequestedFile(), snapshots(s), jobCheckMinutes,
+                DOWNLOAD_PATH, readerSaid, s.lastOkAt(), alert(s, published));
+    }
+
+    /** The reader's word on the brand; not asked when no reader health address is set. */
+    private Mono<WikiOfflineDto.Reader> readerOf(String domain) {
+        return reader == null ? Mono.just(new WikiOfflineDto.Reader("not_checked", null)) : reader.check(domain);
+    }
+
+    /**
+     * The warning that no rebuild has worked for a while (hugmesh-generator#1607, item 6), or
+     * null. Only a brand with published pages can need a snapshot. It shows when:
+     * <ul>
+     *   <li>the job's last look failed, and no look has worked for longer than the limit (or
+     *       none ever has): {@code failing};</li>
+     *   <li>the nightly build is on, and the job has not had a good look at the brand for longer
+     *       than the limit, so it has stopped running: {@code not_running}. A brand whose nightly
+     *       build is off may rightly go unlooked-at, so it gets this one only when it fails.</li>
+     * </ul>
+     * A brand the job has never looked at gets no warning: the job has not had its first night.
+     */
+    WikiOfflineDto.Alert alert(WikiSnapshotState s, long published) {
+        if (published <= 0 || s.lastAttemptAt() == null) {
+            return null;
+        }
+        Instant cutoff = clock.instant().minus(java.time.Duration.ofHours(alertAfterHours));
+        Instant ok = s.lastOkAt();
+        boolean oldOk = ok == null || ok.isBefore(cutoff);
+        if ("failed".equals(s.lastOutcome()) && oldOk) {
+            return new WikiOfflineDto.Alert("failing", ok, alertAfterHours);
+        }
+        if (s.nightly() && ok != null && oldOk && s.lastAttemptAt().isBefore(cutoff)) {
+            return new WikiOfflineDto.Alert("not_running", ok, alertAfterHours);
+        }
+        return null;
+    }
+
+    /** The limit, in hours, past which a brand's offline copy is warned about. */
+    int alertAfterHours() {
+        return alertAfterHours;
     }
 
     /**
