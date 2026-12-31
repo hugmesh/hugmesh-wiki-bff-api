@@ -63,4 +63,7 @@
          (hugmesh-generator#1607). Written by this service (schedule, requests) and by the
          snapshot job (results), each to its own columns. -->
     <include file="db/changelog/009-wiki-snapshot-state.xml"/>
+    <!-- 010 — last_ok_at, the job's last look that did not fail, kept by a trigger, for the
+         console's warning when no rebuild has worked for a while (hugmesh-generator#1607). -->
+    <include file="db/changelog/010-wiki-snapshot-last-ok.xml"/>
 </databaseChangeLog>

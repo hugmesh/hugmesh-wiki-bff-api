@@ -36,6 +36,7 @@ import java.time.Instant;
  * @param currentFile          the snapshot readers are served now
  * @param snapshotsJson        the kept snapshots, as the job last listed them (a JSON array)
  * @param updatedAt            the row's last change
+ * @param lastOkAt             the job's last look that did not fail (changelog 010, kept by a trigger)
  */
 @Table("wiki_snapshot_state")
 public record WikiSnapshotState(
@@ -62,7 +63,8 @@ public record WikiSnapshotState(
         @Column("last_failure_reason") String lastFailureReason,
         @Column("current_file") String currentFile,
         @Column("snapshots_json") String snapshotsJson,
-        @Column("updated_at") Instant updatedAt) {
+        @Column("updated_at") Instant updatedAt,
+        @Column("last_ok_at") Instant lastOkAt) {
 
     /** The nightly hour a brand with no row uses (the column default). */
     public static final int DEFAULT_HOUR_UTC = 3;
@@ -78,6 +80,6 @@ public record WikiSnapshotState(
     public static WikiSnapshotState defaults(String domain) {
         return new WikiSnapshotState(domain, true, DEFAULT_HOUR_UTC, null, DEFAULT_KEEP,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null);
+                null, null, null, null, null, null);
     }
 }

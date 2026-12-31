@@ -39,12 +39,20 @@ public final class WikiOfflineDto {
      * @param snapshots              the kept snapshots, newest first, as the job last listed them
      * @param jobCheckMinutes        how often the job looks for work, so the console can say
      *                               when a request will be picked up
+     * @param downloadPath           where members download the offline copy as one file, on the
+     *                               brand's domain (behind the same gateway check as the reader)
+     * @param reader                 what the reader said about this brand just now
+     * @param lastOkAt               the job's last look at this brand that did not fail; null
+     *                               before the first
+     * @param alert                  the warning the console shows when no rebuild has worked for
+     *                               a while; null when all is well
      */
     public record Status(String domain, String readerPath, long publishedPages, Build lastBuild,
                          String currentFile, Attempt lastAttempt, Failure lastFailure,
                          Schedule schedule, Instant nextScheduledAt, long publishesSinceAttempt,
                          Instant rebuildRequestedAt, String rollbackRequestedFile,
-                         List<Snapshot> snapshots, int jobCheckMinutes) {
+                         List<Snapshot> snapshots, int jobCheckMinutes, String downloadPath,
+                         Reader reader, Instant lastOkAt, Alert alert) {
         /** Copies the list in, so the record cannot be changed through the caller's list. */
         public Status {
             snapshots = snapshots == null ? List.of() : List.copyOf(snapshots);
@@ -54,6 +62,28 @@ public final class WikiOfflineDto {
         public List<Snapshot> snapshots() {
             return List.copyOf(snapshots);
         }
+    }
+
+    /**
+     * The reader's word on the brand.
+     *
+     * @param state     {@code serving}, {@code not_built}, {@code down}, {@code unknown_brand},
+     *                  {@code not_running}, {@code unreachable} or {@code not_checked}
+     * @param checkedAt when it was asked; null when it was not
+     */
+    public record Reader(String state, Instant checkedAt) {
+    }
+
+    /**
+     * No rebuild has worked for a while.
+     *
+     * @param kind       {@code failing}: every look since {@code lastOkAt} failed (or none has
+     *                   ever worked); {@code not_running}: the job has not looked at the brand
+     *                   since {@code lastOkAt} although the nightly build is on
+     * @param since      the last look that worked; null when none ever has
+     * @param afterHours the limit, in hours, past which this warning shows
+     */
+    public record Alert(String kind, Instant since, int afterHours) {
     }
 
     /**

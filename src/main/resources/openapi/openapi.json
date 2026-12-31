@@ -1032,6 +1032,22 @@
           }
         }
       },
+      "Alert" : {
+        "type" : "object",
+        "properties" : {
+          "kind" : {
+            "type" : "string"
+          },
+          "since" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "afterHours" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "Attempt" : {
         "type" : "object",
         "properties" : {
@@ -1084,6 +1100,18 @@
           },
           "reason" : {
             "type" : "string"
+          }
+        }
+      },
+      "Reader" : {
+        "type" : "object",
+        "properties" : {
+          "state" : {
+            "type" : "string"
+          },
+          "checkedAt" : {
+            "type" : "string",
+            "format" : "date-time"
           }
         }
       },
@@ -1182,6 +1210,19 @@
           "jobCheckMinutes" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "downloadPath" : {
+            "type" : "string"
+          },
+          "reader" : {
+            "$ref" : "#/components/schemas/Reader"
+          },
+          "lastOkAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "alert" : {
+            "$ref" : "#/components/schemas/Alert"
           }
         }
       },

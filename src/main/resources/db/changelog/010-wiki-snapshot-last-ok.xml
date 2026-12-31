@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+    <!-- 010 — when the snapshot job last finished a brand without failing (hugmesh-generator#1607,
+         item 6: a warning when no rebuild has worked for a while).
+
+         last_ok_at is the job's last look at the brand whose outcome was not "failed": a new
+         snapshot built, nothing new to build, or a roll-back done. The job does not write it.
+         A trigger copies last_attempt_at into it whenever the job reports a new look that did not
+         fail, so the job's login needs no new grant and an older job image keeps working. The
+         trigger acts only when last_attempt_at changes, so this service's own writes (the
+         schedule and the two requests) never touch it.
+
+         The backfill gives each existing row its last good look, when the last look was good. -->
+    <changeSet id="010-wiki-snapshot-last-ok" author="hugmesh">
+        <addColumn tableName="wiki_snapshot_state">
+            <column name="last_ok_at" type="timestamp with time zone"/>
+        </addColumn>
+        <sql>
+            UPDATE wiki_snapshot_state SET last_ok_at = last_attempt_at
+             WHERE last_attempt_at IS NOT NULL AND last_outcome IS DISTINCT FROM 'failed'
+        </sql>
+        <sql splitStatements="false">
+            CREATE OR REPLACE FUNCTION wiki_snapshot_state_last_ok() RETURNS trigger
+            LANGUAGE plpgsql AS $fn$
+            BEGIN
+              IF NEW.last_attempt_at IS NOT NULL
+                 AND NEW.last_outcome IS DISTINCT FROM 'failed'
+                 AND (TG_OP = 'INSERT' OR NEW.last_attempt_at IS DISTINCT FROM OLD.last_attempt_at) THEN
+                NEW.last_ok_at := NEW.last_attempt_at;
+              END IF;
+              RETURN NEW;
+            END
+            $fn$
+        </sql>
+        <sql>
+            CREATE TRIGGER trg_wiki_snapshot_state_last_ok
+              BEFORE INSERT OR UPDATE ON wiki_snapshot_state
+              FOR EACH ROW EXECUTE FUNCTION wiki_snapshot_state_last_ok()
+        </sql>
+        <rollback>
+            <sql>DROP TRIGGER IF EXISTS trg_wiki_snapshot_state_last_ok ON wiki_snapshot_state</sql>
+            <sql>DROP FUNCTION IF EXISTS wiki_snapshot_state_last_ok()</sql>
+            <dropColumn tableName="wiki_snapshot_state" columnName="last_ok_at"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
