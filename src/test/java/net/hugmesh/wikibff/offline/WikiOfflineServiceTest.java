@@ -92,13 +92,68 @@ class WikiOfflineServiceTest extends PostgresTestSupport {
         WikiOfflineDto.Status s = service.status(adminX(), null).block();
         assertThat(s.domain()).isEqualTo("brandx");
         assertThat(s.readerPath()).isEqualTo("/wiki/offline/");
-        assertThat(s.schedule()).isEqualTo(new WikiOfflineDto.Schedule(true, 3, null, 3));
+        assertThat(s.schedule()).isEqualTo(new WikiOfflineDto.Schedule(true, 3, null, 3, "mesh"));
         assertThat(s.lastBuild()).isNull();
         assertThat(s.lastAttempt()).isNull();
         // Never looked at: today's 03:00 slot is due and waiting for the job.
         assertThat(s.nextScheduledAt()).isEqualTo(Instant.parse("2026-12-30T03:00:00Z"));
         assertThat(s.jobCheckMinutes()).isEqualTo(10);
         assertThat(s.snapshots()).isEmpty();
+    }
+
+    // ── hugmesh-generator#1607 item 4: the mesh's default schedule and size cap (the Studio) ──
+
+    private WikiOfflineService withMesh(int hour, int keep, long cap) {
+        return new WikiOfflineService(states, new PrincipalDomain(MULTI), Clock.fixed(NOON, ZoneOffset.UTC), 10,
+                null, 48, new WikiOfflineService.MeshDefaults(hour, keep, cap));
+    }
+
+    @Test
+    void aBrandNoAdminHasSavedFollowsTheMeshsDefaultSchedule() {
+        WikiOfflineService mesh = withMesh(22, 6, 5L << 30);
+        WikiOfflineDto.Status s = mesh.status(adminX(), null).block();
+        assertThat(s.schedule()).isEqualTo(new WikiOfflineDto.Schedule(true, 22, null, 6, "mesh"));
+        // Never looked at: the latest 22:00 slot at or before noon on the 30th is the 29th's.
+        assertThat(s.nextScheduledAt()).isEqualTo(Instant.parse("2026-12-29T22:00:00Z"));
+        assertThat(s.sizeCapBytes()).isEqualTo(5L << 30);
+
+        // The job's report and a Rebuild now create the row with the column defaults (3, 3):
+        // that is not an admin's choice, so the mesh's schedule still applies.
+        look("brandx", "2026-12-29T22:05:00Z", "built");
+        mesh.requestRebuild(adminX(), null).block();
+        s = mesh.status(adminX(), null).block();
+        assertThat(s.schedule()).isEqualTo(new WikiOfflineDto.Schedule(true, 22, null, 6, "mesh"));
+        assertThat(s.nextScheduledAt()).isEqualTo(Instant.parse("2026-12-30T22:00:00Z"));
+    }
+
+    @Test
+    void anAdminsSavedScheduleWinsOverTheMeshsDefault() {
+        WikiOfflineService mesh = withMesh(22, 6, 0);
+        mesh.saveSchedule(adminX(), new WikiOfflineDto.ScheduleUpdate(true, 3, null, 3, null)).block();
+        assertThat(states.findById("brandx").block().scheduleSavedAt()).isNotNull();
+        WikiOfflineDto.Status s = mesh.status(adminX(), null).block();
+        // Saved as 3 and 3, the same as the old column defaults: still the admin's choice.
+        assertThat(s.schedule()).isEqualTo(new WikiOfflineDto.Schedule(true, 3, null, 3, "admin"));
+        assertThat(s.nextScheduledAt()).isEqualTo(Instant.parse("2026-12-30T03:00:00Z"));
+        assertThat(s.sizeCapBytes()).as("no cap").isNull();
+    }
+
+    @Test
+    void meshDefaultsOutOfRangeReadAsTheOldOnes() {
+        assertThat(new WikiOfflineService.MeshDefaults(24, 0, -1))
+                .isEqualTo(new WikiOfflineService.MeshDefaults(3, 3, 0));
+        assertThat(new WikiOfflineService.MeshDefaults(-1, 11, 7))
+                .isEqualTo(new WikiOfflineService.MeshDefaults(3, 3, 7));
+    }
+
+    @Test
+    void theWatchUsesTheMeshsScheduleForABrandNoAdminHasSaved() {
+        // A row an admin never saved, holding nightly=false (as no release of this service writes):
+        // the mesh's schedule is nightly, so a job that stopped looking is warned about.
+        publish("brandx", "2026-12-20 08:00:00");
+        db.sql("INSERT INTO wiki_snapshot_state (domain, nightly, last_attempt_at, last_outcome) "
+                + "VALUES ('brandx', false, '2026-12-27T03:01:00Z', 'unchanged')").then().block();
+        assertThat(new WikiOfflineWatch(states, withMesh(3, 3, 0)).check().block()).isEqualTo(1L);
     }
 
     @Test
@@ -184,18 +239,18 @@ class WikiOfflineServiceTest extends PostgresTestSupport {
     @Test
     void theNightlySlotRuleMatchesTheJob() {
         WikiSnapshotState off = new WikiSnapshotState("brandx", false, 3, null, 3, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, NOON);
         assertThat(service.nextScheduled(off)).isNull();
 
         WikiSnapshotState late = new WikiSnapshotState("brandx", true, 22, null, 3, null, null, null, null, null,
                 Instant.parse("2026-12-29T22:05:00Z"), null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, NOON);
         // 22:00 has not come yet today; yesterday's was looked at, so today's is next.
         assertThat(service.nextScheduled(late)).isEqualTo(Instant.parse("2026-12-30T22:00:00Z"));
 
         WikiSnapshotState missed = new WikiSnapshotState("brandx", true, 22, null, 3, null, null, null, null, null,
                 Instant.parse("2026-12-29T21:00:00Z"), null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
+                null, null, null, null, NOON);
         // Yesterday's 22:00 came after the last look: it is due now.
         assertThat(service.nextScheduled(missed)).isEqualTo(Instant.parse("2026-12-29T22:00:00Z"));
     }

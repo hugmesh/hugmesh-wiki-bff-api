@@ -63,13 +63,39 @@ public class WikiOfflineService {
     private final int jobCheckMinutes;
     private final WikiReaderHealth reader;
     private final int alertAfterHours;
+    private final MeshDefaults mesh;
+
+    /**
+     * The mesh's defaults (hugmesh-generator#1607, set in the Studio): the schedule a brand
+     * follows until an admin saves its own, and the snapshots volume's size cap. The snapshot
+     * job gets the same three values (WIKI_SNAPSHOT_DEFAULT_HOUR, WIKI_SNAPSHOT_KEEP,
+     * WIKI_SNAPSHOT_MAX_BYTES); a value out of range reads as the old default, as in the job.
+     *
+     * @param hourUtc  the default nightly hour, 0 to 23
+     * @param keep     the default number of kept snapshots, 1 to 10
+     * @param capBytes the size cap; 0 or less = none
+     */
+    record MeshDefaults(int hourUtc, int keep, long capBytes) {
+        static final MeshDefaults OLD = new MeshDefaults(WikiSnapshotState.DEFAULT_HOUR_UTC,
+                WikiSnapshotState.DEFAULT_KEEP, 0);
+
+        MeshDefaults {
+            hourUtc = hourUtc >= 0 && hourUtc <= 23 ? hourUtc : WikiSnapshotState.DEFAULT_HOUR_UTC;
+            keep = keep >= 1 && keep <= 10 ? keep : WikiSnapshotState.DEFAULT_KEEP;
+            capBytes = Math.max(0, capBytes);
+        }
+    }
 
     @Autowired
     public WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
                               @Value("${app.wiki.offline.job-check-minutes:10}") int jobCheckMinutes,
                               WikiReaderHealth reader,
-                              @Value("${app.wiki.offline.alert-after-hours:48}") int alertAfterHours) {
-        this(states, principalDomain, Clock.systemUTC(), jobCheckMinutes, reader, alertAfterHours);
+                              @Value("${app.wiki.offline.alert-after-hours:48}") int alertAfterHours,
+                              @Value("${app.wiki.offline.default-nightly-hour-utc:3}") int defaultHourUtc,
+                              @Value("${app.wiki.offline.default-keep:3}") int defaultKeep,
+                              @Value("${app.wiki.offline.size-cap-bytes:0}") long sizeCapBytes) {
+        this(states, principalDomain, Clock.systemUTC(), jobCheckMinutes, reader, alertAfterHours,
+                new MeshDefaults(defaultHourUtc, defaultKeep, sizeCapBytes));
     }
 
     WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
@@ -79,6 +105,13 @@ public class WikiOfflineService {
 
     WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
                        Clock clock, int jobCheckMinutes, WikiReaderHealth reader, int alertAfterHours) {
+        this(states, principalDomain, clock, jobCheckMinutes, reader, alertAfterHours, MeshDefaults.OLD);
+    }
+
+    WikiOfflineService(WikiSnapshotStateDataRepository states, PrincipalDomain principalDomain,
+                       Clock clock, int jobCheckMinutes, WikiReaderHealth reader, int alertAfterHours,
+                       MeshDefaults mesh) {
+        this.mesh = mesh == null ? MeshDefaults.OLD : mesh;
         this.states = states;
         this.principalDomain = principalDomain;
         this.clock = clock;
@@ -97,6 +130,7 @@ public class WikiOfflineService {
     public Mono<WikiOfflineDto.Status> status(Authentication auth, String targetDomain) {
         return brandOf(auth, targetDomain).flatMap(domain -> states.findById(domain)
                 .defaultIfEmpty(WikiSnapshotState.defaults(domain))
+                .map(this::effective)
                 .flatMap(state -> Mono.zip(
                                 states.countPublished(domain).defaultIfEmpty(0L),
                                 states.countPublishesSince(domain, since(state.lastAttemptAt())).defaultIfEmpty(0L),
@@ -176,6 +210,11 @@ public class WikiOfflineService {
         return toStatus(s, published, publishesSince, new WikiOfflineDto.Reader("not_checked", null));
     }
 
+    /** The row as the job acts on it: the mesh's default schedule until an admin saves one. */
+    WikiSnapshotState effective(WikiSnapshotState s) {
+        return s.withMeshDefaults(mesh.hourUtc(), mesh.keep());
+    }
+
     WikiOfflineDto.Status toStatus(WikiSnapshotState s, long published, long publishesSince,
                                    WikiOfflineDto.Reader readerSaid) {
         WikiOfflineDto.Build build = s.lastBuiltAt() == null ? null
@@ -186,11 +225,13 @@ public class WikiOfflineService {
         WikiOfflineDto.Failure failure = s.lastFailureAt() == null ? null
                 : new WikiOfflineDto.Failure(s.lastFailureAt(), s.lastFailureReason());
         WikiOfflineDto.Schedule schedule = new WikiOfflineDto.Schedule(
-                s.nightly(), s.nightlyHourUtc(), s.afterPublishes(), s.keepSnapshots());
+                s.nightly(), s.nightlyHourUtc(), s.afterPublishes(), s.keepSnapshots(),
+                s.scheduleSavedAt() == null ? WikiOfflineDto.SCHEDULE_FROM_MESH : WikiOfflineDto.SCHEDULE_FROM_ADMIN);
         return new WikiOfflineDto.Status(s.domain(), READER_PATH, published, build, s.currentFile(),
                 attempt, failure, schedule, nextScheduled(s), publishesSince,
                 s.rebuildRequestedAt(), s.rollbackRequestedFile(), snapshots(s), jobCheckMinutes,
-                DOWNLOAD_PATH, readerSaid, s.lastOkAt(), alert(s, published));
+                DOWNLOAD_PATH, readerSaid, s.lastOkAt(), alert(s, published),
+                mesh.capBytes() > 0 ? mesh.capBytes() : null);
     }
 
     /** The reader's word on the brand; not asked when no reader health address is set. */

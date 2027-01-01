@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.29.xsd">
+    <!-- 011 — whether an admin has saved a brand's offline wiki schedule (hugmesh-generator#1607,
+         item 4: the mesh's starting schedule, set in the Studio).
+
+         Until an admin saves the schedule on the console's Offline wiki page, a brand follows
+         the MESH'S defaults (the nightly hour and the snapshots kept, set in the Studio and given
+         to this service as app.wiki.offline.default-* and to the snapshot job as
+         WIKI_SNAPSHOT_DEFAULT_HOUR / WIKI_SNAPSHOT_KEEP). A row alone says nothing: the job's
+         report and a Rebuild now both create one with the column defaults. So the save stamps
+         schedule_saved_at, and the job and this service read the schedule columns only when it
+         is set. The job's login already reads the whole table; it gets no new grant.
+
+         Backfill: a row whose schedule differs from the old column defaults was saved by an
+         admin; it keeps its schedule. A row that still holds the defaults behaves exactly as
+         before as long as the mesh's defaults are the old ones (03:00 UTC, keep 3). -->
+    <changeSet id="011-wiki-snapshot-schedule-saved" author="hugmesh">
+        <addColumn tableName="wiki_snapshot_state">
+            <column name="schedule_saved_at" type="timestamp with time zone"/>
+        </addColumn>
+        <sql>
+            UPDATE wiki_snapshot_state SET schedule_saved_at = updated_at
+             WHERE nightly IS DISTINCT FROM true
+                OR nightly_hour_utc IS DISTINCT FROM 3
+                OR keep_snapshots IS DISTINCT FROM 3
+                OR after_publishes IS NOT NULL
+        </sql>
+        <rollback>
+            <dropColumn tableName="wiki_snapshot_state" columnName="schedule_saved_at"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>

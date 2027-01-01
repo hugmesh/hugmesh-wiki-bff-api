@@ -84,6 +84,21 @@ class ControlUnitTest(unittest.TestCase):
         plan, stateful = run_snapshots.plan_for({}, failing, dt.datetime(2026, 12, 30, 12, 0, tzinfo=UTC))
         self.assertEqual((plan, stateful), ([], False))
 
+    def test_mesh_defaults_are_read_in_range_or_fall_back(self):
+        self.assertEqual(run_snapshots.mesh_defaults({}), {"hour": 3, "keep": 3, "fallback_hour": 3, "max_bytes": 0})
+        got = run_snapshots.mesh_defaults({"WIKI_SNAPSHOT_DEFAULT_HOUR": "22", "WIKI_SNAPSHOT_KEEP": "5",
+                                           "WIKI_SNAPSHOT_MAX_BYTES": "1073741824"})
+        self.assertEqual(got, {"hour": 22, "keep": 5, "fallback_hour": 22, "max_bytes": 1073741824})
+        got = run_snapshots.mesh_defaults({"WIKI_SNAPSHOT_DEFAULT_HOUR": "24", "WIKI_SNAPSHOT_KEEP": "0",
+                                           "WIKI_SNAPSHOT_MAX_BYTES": "lots", "WIKI_SNAPSHOT_FALLBACK_HOUR": "4"})
+        self.assertEqual(got, {"hour": 3, "keep": 3, "fallback_hour": 4, "max_bytes": 0})
+
+    def test_no_plan_falls_back_in_the_meshs_default_hour(self):
+        failing = ["false"]
+        plan, _ = run_snapshots.plan_for({"WIKI_SNAPSHOT_DEFAULT_HOUR": "12"}, failing,
+                                         dt.datetime(2026, 12, 30, 3, 0, tzinfo=UTC))
+        self.assertEqual(plan, [])
+
     def test_listed_domains_are_built_whatever_the_plan(self):
         failing = [sys.executable, "-c", "import sys; sys.exit(2)"]
         plan, stateful = run_snapshots.plan_for({"WIKI_SNAPSHOT_DOMAINS": "a.example, b.example"}, failing,
@@ -156,8 +171,55 @@ class ControlPgTest(unittest.TestCase):
         self.assertTrue(self.plan()["other.example"]["scheduled"])
 
     def test_nightly_off_is_never_scheduled(self):
-        self.sql("INSERT INTO wiki_snapshot_state (domain, nightly) VALUES ('mesh.example', false)")
+        self.sql("INSERT INTO wiki_snapshot_state (domain, nightly, schedule_saved_at) "
+                 "VALUES ('mesh.example', false, now())")
         self.assertFalse(self.plan()["mesh.example"]["scheduled"])
+
+    def test_a_brand_whose_schedule_no_admin_saved_takes_the_meshs_defaults(self):
+        # The job's own report creates the row with the column defaults (hour 3, keep 3): those
+        # are not an admin's choice, so the mesh's defaults from the Studio still apply.
+        self.report(started_at="2030-01-01T00:00:00Z")
+        plan = {p["domain"]: p for p in run_snapshots.read_plan(self.job, default_hour=5, default_keep=7)}
+        self.assertEqual(plan["mesh.example"]["keep"], 7)
+        self.assertEqual(plan["other.example"]["keep"], 7)
+        # An hour that is always still to come today (or passed less than a day ago) decides
+        # "scheduled": with the last look in 2030, no slot has passed since.
+        self.assertFalse(plan["mesh.example"]["scheduled"])
+        self.assertTrue(plan["other.example"]["scheduled"])
+
+    def test_a_saved_schedule_wins_over_the_meshs_defaults(self):
+        self.sql("INSERT INTO wiki_snapshot_state (domain, nightly, nightly_hour_utc, keep_snapshots, "
+                 "after_publishes, schedule_saved_at) VALUES ('mesh.example', false, 3, 2, 1, now())")
+        plan = {p["domain"]: p for p in run_snapshots.read_plan(self.job, default_hour=5, default_keep=7)}
+        self.assertEqual(plan["mesh.example"]["keep"], 2)
+        self.assertFalse(plan["mesh.example"]["scheduled"])      # the admin turned nightly off
+        self.assertTrue(plan["mesh.example"]["publishes"])       # ... and asked for after 1 publish
+        self.assertEqual(plan["other.example"]["keep"], 7)
+
+    def test_unsaved_publish_trigger_and_nightly_off_are_not_read(self):
+        # Only an admin's save sets these; a row without schedule_saved_at is the mesh default.
+        self.sql("INSERT INTO wiki_snapshot_state (domain, nightly, after_publishes) "
+                 "VALUES ('mesh.example', false, 1)")
+        plan = self.plan()
+        self.assertTrue(plan["mesh.example"]["scheduled"])
+        self.assertFalse(plan["mesh.example"]["publishes"])
+
+    def test_the_mesh_default_hour_decides_the_slot(self):
+        now = dt.datetime.now(UTC)
+        past = (now - dt.timedelta(hours=2)).hour
+        ahead = (now + dt.timedelta(hours=2)).hour
+        looked = (now - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.report(started_at=looked)
+        # The slot two hours ago came before the last look (an hour ago): not due.
+        due = {p["domain"]: p for p in run_snapshots.read_plan(self.job, default_hour=past)}
+        self.assertFalse(due["mesh.example"]["scheduled"])
+        # The slot two hours ahead is today's, not passed; yesterday's came before the look: not due.
+        due = {p["domain"]: p for p in run_snapshots.read_plan(self.job, default_hour=ahead)}
+        self.assertFalse(due["mesh.example"]["scheduled"])
+        # A last look from three hours ago is before the slot two hours ago: due.
+        self.sql("UPDATE wiki_snapshot_state SET last_attempt_at = now() - interval '3 hours'")
+        due = {p["domain"]: p for p in run_snapshots.read_plan(self.job, default_hour=past)}
+        self.assertTrue(due["mesh.example"]["scheduled"])
 
     def test_rebuild_now_is_cleared_only_by_a_run_that_started_after_it(self):
         self.sql("INSERT INTO wiki_snapshot_state (domain, rebuild_requested_at, rebuild_requested_by) "
@@ -171,8 +233,8 @@ class ControlPgTest(unittest.TestCase):
 
     def test_after_n_publishes_counts_from_the_last_look(self):
         # The fixture publishes mesh.example pages on 2026-12-01 and 2026-12-02.
-        self.sql("INSERT INTO wiki_snapshot_state (domain, after_publishes, last_attempt_at) "
-                 "VALUES ('mesh.example', 2, '2026-11-30T00:00:00Z')")
+        self.sql("INSERT INTO wiki_snapshot_state (domain, after_publishes, last_attempt_at, schedule_saved_at) "
+                 "VALUES ('mesh.example', 2, '2026-11-30T00:00:00Z', now())")
         self.assertTrue(self.plan()["mesh.example"]["publishes"])
         self.sql("UPDATE wiki_snapshot_state SET last_attempt_at = '2026-12-01T12:00:00Z'")
         self.assertFalse(self.plan()["mesh.example"]["publishes"])

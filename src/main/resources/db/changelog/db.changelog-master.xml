@@ -66,4 +66,7 @@
     <!-- 010 — last_ok_at, the job's last look that did not fail, kept by a trigger, for the
          console's warning when no rebuild has worked for a while (hugmesh-generator#1607). -->
     <include file="db/changelog/010-wiki-snapshot-last-ok.xml"/>
+    <!-- 011 — schedule_saved_at: a brand follows the mesh's default schedule (set in the
+         Studio) until an admin saves its own (hugmesh-generator#1607). -->
+    <include file="db/changelog/011-wiki-snapshot-schedule-saved.xml"/>
 </databaseChangeLog>

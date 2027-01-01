@@ -23,13 +23,17 @@ public interface WikiSnapshotStateDataRepository extends R2dbcRepository<WikiSna
             ON CONFLICT (domain) DO UPDATE SET rebuild_requested_at = now(), \
             rebuild_requested_by = EXCLUDED.rebuild_requested_by, updated_at = now()""";
 
-    /** Save the schedule and retention. */
+    /**
+     * Save the schedule and retention. Stamps {@code schedule_saved_at} (changelog 011): from
+     * then on the brand follows these values, not the mesh's defaults.
+     */
     String SAVE_SCHEDULE = """
-            INSERT INTO wiki_snapshot_state (domain, nightly, nightly_hour_utc, after_publishes, keep_snapshots, updated_at) \
-            VALUES (:domain, :nightly, :hour, :after, :keep, now()) \
+            INSERT INTO wiki_snapshot_state (domain, nightly, nightly_hour_utc, after_publishes, keep_snapshots, \
+            schedule_saved_at, updated_at) \
+            VALUES (:domain, :nightly, :hour, :after, :keep, now(), now()) \
             ON CONFLICT (domain) DO UPDATE SET nightly = EXCLUDED.nightly, \
             nightly_hour_utc = EXCLUDED.nightly_hour_utc, after_publishes = EXCLUDED.after_publishes, \
-            keep_snapshots = EXCLUDED.keep_snapshots, updated_at = now()""";
+            keep_snapshots = EXCLUDED.keep_snapshots, schedule_saved_at = now(), updated_at = now()""";
 
     /** Ask the job to serve a kept snapshot again; it clears the request once it has acted. */
     String REQUEST_ROLLBACK = """

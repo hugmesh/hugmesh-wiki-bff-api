@@ -119,9 +119,17 @@ app:
     # (http://host:8081), which answers /ready/<brand> for the admin console; empty = not
     # asked. alert-after-hours: past this long with no working rebuild, the console warns and
     # an hourly "[wiki-offline] ALERT" line is logged (WikiOfflineWatch).
+    # default-nightly-hour-utc / default-keep: the MESH'S default schedule, set in the Studio,
+    # that a brand follows until an admin saves its own on the console (the snapshot job gets
+    # the same values as WIKI_SNAPSHOT_DEFAULT_HOUR / WIKI_SNAPSHOT_KEEP). size-cap-bytes: the
+    # snapshots volume's cap the job keeps to (WIKI_SNAPSHOT_MAX_BYTES), shown on the console;
+    # 0 = none.
     offline:
       reader-health-url: "${APP_WIKI_OFFLINE_READER_HEALTH_URL:}"
       alert-after-hours: "${APP_WIKI_OFFLINE_ALERT_AFTER_HOURS:48}"
+      default-nightly-hour-utc: "${APP_WIKI_OFFLINE_DEFAULT_NIGHTLY_HOUR_UTC:3}"
+      default-keep: "${APP_WIKI_OFFLINE_DEFAULT_KEEP:3}"
+      size-cap-bytes: "${APP_WIKI_OFFLINE_SIZE_CAP_BYTES:0}"
 
   # Per-brand Casdoor issuers for multi-tenant mode. OPT-IN: empty = single-issuer.
   # Format: comma-separated issuerUri=domainName pairs.
