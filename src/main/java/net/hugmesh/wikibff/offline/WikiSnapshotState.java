@@ -37,6 +37,8 @@ import java.time.Instant;
  * @param snapshotsJson        the kept snapshots, as the job last listed them (a JSON array)
  * @param updatedAt            the row's last change
  * @param lastOkAt             the job's last look that did not fail (changelog 010, kept by a trigger)
+ * @param scheduleSavedAt      when an admin last saved the schedule (changelog 011); null = the brand
+ *                             follows the mesh's default schedule ({@link #withMeshDefaults})
  */
 @Table("wiki_snapshot_state")
 public record WikiSnapshotState(
@@ -64,7 +66,8 @@ public record WikiSnapshotState(
         @Column("current_file") String currentFile,
         @Column("snapshots_json") String snapshotsJson,
         @Column("updated_at") Instant updatedAt,
-        @Column("last_ok_at") Instant lastOkAt) {
+        @Column("last_ok_at") Instant lastOkAt,
+        @Column("schedule_saved_at") Instant scheduleSavedAt) {
 
     /** The nightly hour a brand with no row uses (the column default). */
     public static final int DEFAULT_HOUR_UTC = 3;
@@ -80,6 +83,27 @@ public record WikiSnapshotState(
     public static WikiSnapshotState defaults(String domain) {
         return new WikiSnapshotState(domain, true, DEFAULT_HOUR_UTC, null, DEFAULT_KEEP,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
+    }
+
+    /**
+     * The row as the job and the console act on it: when no admin has saved this brand's
+     * schedule, the mesh's defaults (set in the Studio, hugmesh-generator#1607) take the place of
+     * the schedule columns, which then hold only the column defaults. The job's plan.sql applies
+     * the same rule.
+     *
+     * @param hourUtc the mesh's default nightly hour, 0 to 23
+     * @param keep    the mesh's default number of kept snapshots, 1 to 10
+     * @return this row, or a copy with the mesh's schedule
+     */
+    public WikiSnapshotState withMeshDefaults(int hourUtc, int keep) {
+        if (scheduleSavedAt != null) {
+            return this;
+        }
+        return new WikiSnapshotState(domain, true, hourUtc, null, keep,
+                rebuildRequestedAt, rebuildRequestedBy, rollbackRequestedFile, rollbackRequestedAt,
+                rollbackRequestedBy, lastAttemptAt, lastOutcome, lastDurationMs, lastBuiltAt, lastFile,
+                lastPages, lastAttachments, lastSizeBytes, lastSha256, lastFailureAt, lastFailureReason,
+                currentFile, snapshotsJson, updatedAt, lastOkAt, null);
     }
 }

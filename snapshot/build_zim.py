@@ -11,8 +11,10 @@ rows. Output, under --snapshots-dir/<domain>/:
 
 A run writes into a temporary name, checks the ZIM with zimcheck, and only then renames
 it into place and moves the links, so a failed run leaves the last good snapshot served.
-Older snapshots beyond --keep are removed. Nothing here talks to the wiki BFF or writes
-to its database, so a failed or slow run never stands in the way of an edit.
+Older snapshots beyond --keep are removed. With --max-bytes, a new snapshot that would take
+the whole snapshots volume past that size is refused before it replaces anything. Nothing here
+talks to the wiki BFF or writes to its database, so a failed or slow run never stands in the
+way of an edit.
 
 Only the Python standard library plus the zim-tools binaries (zimwriterfs, zimcheck).
 """
@@ -255,6 +257,57 @@ def prune(brand_dir: Path, keep: int) -> list[str]:
     return removed
 
 
+def volume_bytes(snapshots_dir: Path) -> int:
+    """Bytes the snapshots volume holds: every regular file of every brand (links are not
+    counted, a file is counted once)."""
+    total = 0
+    for root, _dirs, files in os.walk(snapshots_dir):
+        for name in files:
+            path = Path(root) / name
+            try:
+                if not path.is_symlink():
+                    total += path.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _would_prune(brand_dir: Path, new_name: str, keep: int) -> list[Path]:
+    """The snapshots prune() will remove once ``new_name`` is in place and current."""
+    snaps = sorted([p.name for p in brand_dir.iterdir() if SNAPSHOT_RE.match(p.name)] + [new_name])
+    return [brand_dir / n for n in (snaps[:-keep] if keep > 0 else []) if n != new_name]
+
+
+def fit_check(brand_dir: Path, partial: Path, new_name: str, keep: int, max_bytes: int) -> None:
+    """Refuse a new snapshot that would take the snapshots volume past ``max_bytes``
+    (hugmesh-generator#1607: the mesh's size cap, set in the Studio). The volume is shared by
+    every brand, so the cap is on all of it. The space the new snapshot frees by pushing older
+    ones out of the kept set is counted; the partial file is already on the volume. 0 = no cap.
+    On a refusal the partial file is removed and the last good snapshot stays served."""
+    if not max_bytes or max_bytes <= 0:
+        return
+    used = volume_bytes(brand_dir.parent)
+    freed = 0
+    for old in _would_prune(brand_dir, new_name, keep):
+        for path in (old, old.with_suffix(".json")):
+            try:
+                freed += path.stat().st_size
+            except OSError:
+                pass
+    after = used - freed + 4096          # room for the new manifest
+    if after > max_bytes:
+        size = partial.stat().st_size
+        partial.unlink(missing_ok=True)
+        raise ExportError(
+            f"the new snapshot ({_mib(size)}) would fill the snapshots volume to {_mib(after)}, past its "
+            f"{_mib(max_bytes)} cap; the last good snapshot is still served. Keep fewer snapshots, "
+            f"or raise the cap in the Studio")
+
+
+def _mib(n: int) -> str:
+    return f"{n / (1024 * 1024):.1f} MiB"
+
+
 def build(args) -> dict:
     if not DOMAIN_RE.match(args.domain):
         raise ExportError(f"domain {args.domain!r} is not a brand domain")
@@ -295,6 +348,7 @@ def build(args) -> dict:
             partial.unlink(missing_ok=True)
             raise
 
+    fit_check(brand_dir, partial, final.name, args.keep, int(getattr(args, "max_bytes", 0) or 0))
     published = sorted((r.get("published_at") or "" for r in pages.values()), reverse=True)
     manifest = {
         "schema": 1,
@@ -330,6 +384,8 @@ def main(argv=None) -> int:
     p.add_argument("--stamp", default=None, help=argparse.SUPPRESS)
     p.add_argument("--allow-empty", action="store_true", help="pack a brand with no published pages")
     p.add_argument("--timeout", type=int, default=1800)
+    p.add_argument("--max-bytes", type=int, default=0,
+                   help="refuse a snapshot that would take the snapshots dir past this many bytes (0 = no cap)")
     p.add_argument("--zimwriterfs", default="zimwriterfs")
     p.add_argument("--zimcheck", default="zimcheck")
     p.add_argument("--export-sha256", default=None, help=argparse.SUPPRESS)

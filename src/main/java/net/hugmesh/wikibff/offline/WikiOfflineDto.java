@@ -46,13 +46,16 @@ public final class WikiOfflineDto {
      *                               before the first
      * @param alert                  the warning the console shows when no rebuild has worked for
      *                               a while; null when all is well
+     * @param sizeCapBytes           the snapshots volume's size cap, set in the Studio: the job
+     *                               refuses a snapshot that would take the volume (every brand's
+     *                               snapshots together) past it; null when there is none
      */
     public record Status(String domain, String readerPath, long publishedPages, Build lastBuild,
                          String currentFile, Attempt lastAttempt, Failure lastFailure,
                          Schedule schedule, Instant nextScheduledAt, long publishesSinceAttempt,
                          Instant rebuildRequestedAt, String rollbackRequestedFile,
                          List<Snapshot> snapshots, int jobCheckMinutes, String downloadPath,
-                         Reader reader, Instant lastOkAt, Alert alert) {
+                         Reader reader, Instant lastOkAt, Alert alert, Long sizeCapBytes) {
         /** Copies the list in, so the record cannot be changed through the caller's list. */
         public Status {
             snapshots = snapshots == null ? List.of() : List.copyOf(snapshots);
@@ -131,15 +134,23 @@ public final class WikiOfflineDto {
     public record Snapshot(String file, Instant builtAt, Integer pages, Long sizeBytes, boolean current) {
     }
 
+    /** {@link Schedule#source()}: an admin saved this brand's schedule. */
+    public static final String SCHEDULE_FROM_ADMIN = "admin";
+    /** {@link Schedule#source()}: no admin has; the brand follows the mesh's default (the Studio). */
+    public static final String SCHEDULE_FROM_MESH = "mesh";
+
     /**
-     * The schedule and retention, as stored and as saved.
+     * The schedule and retention the job acts on.
      *
      * @param nightly        whether the nightly build runs
      * @param nightlyHourUtc its hour, 0 to 23, UTC
      * @param afterPublishes also rebuild after this many publishes; null for never
      * @param keepSnapshots  snapshots kept, 1 to 10
+     * @param source         {@code admin} when an admin saved it on this page, {@code mesh} while the
+     *                       brand follows the mesh's default schedule set in the Studio
      */
-    public record Schedule(boolean nightly, int nightlyHourUtc, Integer afterPublishes, int keepSnapshots) {
+    public record Schedule(boolean nightly, int nightlyHourUtc, Integer afterPublishes, int keepSnapshots,
+                           String source) {
     }
 
     /**

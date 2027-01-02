@@ -55,7 +55,7 @@ public class WikiOfflineWatch {
     Mono<Long> check() {
         return states.findAll()
                 .concatMap(s -> states.countPublished(s.domain()).defaultIfEmpty(0L)
-                        .mapNotNull(published -> offline.alert(s, published))
+                        .mapNotNull(published -> offline.alert(offline.effective(s), published))
                         .doOnNext(a -> log.warn("[wiki-offline] ALERT domain={} kind={}: no rebuild of the offline wiki "
                                         + "has worked for over {} hours (last good look: {}); readers keep the last good snapshot",
                                 s.domain(), a.kind(), a.afterHours(), a.since() == null ? "never" : a.since()))

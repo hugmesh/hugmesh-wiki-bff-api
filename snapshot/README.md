@@ -53,9 +53,16 @@ A brand is reported `unchanged`, and not rebuilt, when its export is the one any
 snapshot was built from. So after a roll-back, readers keep the snapshot an admin chose until
 something new is published.
 
+A brand follows the **mesh's default schedule** (hugmesh-generator#1607: nightly at
+`WIKI_SNAPSHOT_DEFAULT_HOUR` UTC, keep `WIKI_SNAPSHOT_KEEP`, set in HugMesh Studio) until an admin
+saves its own schedule on the console, which stamps `schedule_saved_at` (changelog 011). From then
+on the brand's own row decides. The BFF reads the same two defaults
+(`app.wiki.offline.default-nightly-hour-utc`, `app.wiki.offline.default-keep`), so the console
+shows the hour the job acts on.
+
 Before wiki-bff has created `wiki_snapshot_state`, or when the plan cannot be read, the job
 falls back to the old rule: every brand, in the run that starts in the first ten minutes of
-`WIKI_SNAPSHOT_FALLBACK_HOUR` (UTC).
+`WIKI_SNAPSHOT_FALLBACK_HOUR` (UTC; the default hour unless set).
 
 ## The export (what goes into a snapshot)
 
@@ -93,6 +100,11 @@ is written as a hidden `.partial` file, renamed into place after `zimcheck` pass
 two links are replaced atomically, so a reader never sees a half-written file. The newest
 `WIKI_SNAPSHOT_KEEP` snapshots are kept; older ones are removed, never the current one.
 
+**Size cap.** With `WIKI_SNAPSHOT_MAX_BYTES` set, a new snapshot that would take the whole
+volume (every brand's files, less the older snapshots the new one pushes out of the kept set)
+past that size is refused after `zimcheck` and before it replaces anything: the partial file is
+removed, the last good snapshot stays served, and the reason lands on the console.
+
 ## Settings
 
 | Variable | Meaning |
@@ -100,8 +112,10 @@ two links are replaced atomically, so a reader never sees a half-written file. T
 | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` or `PGPASSFILE`, `PGSSLMODE`, `PGSSLROOTCERT` | the read-only login, read by `psql` |
 | `WIKI_SNAPSHOT_DIR` | the snapshots volume, default `/snapshots` |
 | `WIKI_SNAPSHOT_DOMAINS` | comma-separated brands to build now whatever the plan says (a manual run); default: the plan |
-| `WIKI_SNAPSHOT_KEEP` | snapshots kept per brand when its row sets none, default 3 |
-| `WIKI_SNAPSHOT_FALLBACK_HOUR` | the UTC hour of the no-plan fallback run, default 3 |
+| `WIKI_SNAPSHOT_KEEP` | the mesh's default: snapshots kept per brand whose admin has saved no schedule (1 to 10), default 3 |
+| `WIKI_SNAPSHOT_DEFAULT_HOUR` | the mesh's default nightly hour, UTC (0 to 23), default 3 |
+| `WIKI_SNAPSHOT_FALLBACK_HOUR` | the UTC hour of the no-plan fallback run, default the default hour |
+| `WIKI_SNAPSHOT_MAX_BYTES` | the snapshots volume's size cap in bytes; 0 or unset = none |
 | `WIKI_SNAPSHOT_LANGUAGE` | ISO 639-3 language of the pages, default `eng` |
 | `WIKI_SNAPSHOT_WORK_DIR` | scratch space for the export and the HTML tree, default the temp dir |
 

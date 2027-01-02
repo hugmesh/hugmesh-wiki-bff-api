@@ -5,6 +5,8 @@ also needs a Postgres server binary (initdb, pg_ctl); it is skipped when there i
 Run:  python3 -m unittest discover -s tests -v
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -243,6 +245,43 @@ class BuildTest(unittest.TestCase):
         left = sorted(p.name for p in self.brand().glob("*.zim") if not p.is_symlink())
         self.assertEqual(left, ["mesh.example_wiki_20261223T130000Z.zim", "mesh.example_wiki_20261223T140000Z.zim"])
         self.assertEqual(os.readlink(self.brand() / "current.zim"), left[-1])
+
+
+    def test_size_cap_refuses_a_snapshot_that_would_fill_the_volume(self):
+        # hugmesh-generator#1607: the mesh's cap, set in the Studio, is on the whole volume.
+        self.assertEqual(self.run_build([_row()], "20261223T120000Z"), 0)
+        before = os.readlink(self.brand() / "current.zim")
+        cap = build_zim.volume_bytes(self.snaps) + 1024          # less than a second snapshot
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = self.run_build([_row()], "20261223T130000Z", "--max-bytes", str(cap))
+        self.assertEqual(code, 2)
+        self.assertIn("cap", err.getvalue())
+        self.assertIn("last good snapshot is still served", err.getvalue())
+        self.assertEqual(os.readlink(self.brand() / "current.zim"), before)
+        self.assertFalse(list(self.brand().glob("*20261223T130000Z*")))
+        self.assertEqual(sorted(p.name for p in self.brand().iterdir() if p.name.startswith(".")), [])
+        # No cap (0), the same build goes through.
+        self.assertEqual(self.run_build([_row()], "20261223T130000Z", "--max-bytes", "0"), 0)
+
+    def test_size_cap_counts_the_space_the_kept_set_frees(self):
+        self.assertEqual(self.run_build([_row()], "20261223T120000Z", "--keep", "1"), 0)
+        cap = build_zim.volume_bytes(self.snaps) + 8192          # room for one snapshot, not two
+        self.assertEqual(self.run_build([_row()], "20261223T130000Z", "--keep", "1", "--max-bytes", str(cap)), 0)
+        self.assertEqual(os.readlink(self.brand() / "current.zim"), "mesh.example_wiki_20261223T130000Z.zim")
+        self.assertEqual(len([p for p in self.brand().glob("*.zim") if not p.is_symlink()]), 1)
+
+    def test_size_cap_counts_every_brand_on_the_volume(self):
+        self.assertEqual(self.run_build([_row()], "20261223T120000Z", "--keep", "1"), 0)
+        cap = build_zim.volume_bytes(self.snaps) + 8192
+        other = self.snaps / "other.example"
+        other.mkdir()
+        (other / "other.example_wiki_20261223T120000Z.zim").write_bytes(b"x" * 65536)
+        (other / "current.zim").symlink_to("other.example_wiki_20261223T120000Z.zim")   # a link is not counted twice
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = self.run_build([_row()], "20261223T130000Z", "--keep", "1", "--max-bytes", str(cap))
+        self.assertEqual(code, 2)
+        self.assertEqual(os.readlink(self.brand() / "current.zim"), "mesh.example_wiki_20261223T120000Z.zim")
 
 
 class SanitizeTest(unittest.TestCase):

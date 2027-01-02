@@ -1132,6 +1132,9 @@
           "keepSnapshots" : {
             "type" : "integer",
             "format" : "int32"
+          },
+          "source" : {
+            "type" : "string"
           }
         }
       },
@@ -1223,6 +1226,10 @@
           },
           "alert" : {
             "$ref" : "#/components/schemas/Alert"
+          },
+          "sizeCapBytes" : {
+            "type" : "integer",
+            "format" : "int64"
           }
         }
       },

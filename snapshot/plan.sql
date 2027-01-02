@@ -10,9 +10,14 @@
 --                       since the job last looked at it
 --            rollback_file  a kept snapshot an admin asked to serve again, or null
 --
--- wiki_snapshot_state (changelog 009) holds the settings; a brand with no row takes the
--- column defaults: nightly at 03:00 UTC, keep 3, no publish trigger. The nightly slot rule
--- is the same as WikiOfflineService.nextScheduled, which the admin console shows.
+-- wiki_snapshot_state (changelog 009) holds the settings. A brand whose schedule no admin has
+-- saved (schedule_saved_at, changelog 011, is null; or no row at all) takes the MESH'S
+-- defaults, set in the Studio and passed by run_snapshots.py as the two variables below:
+-- nightly at :default_hour UTC, keep :default_keep, no publish trigger. The nightly slot rule
+-- is the same as WikiOfflineService.nextScheduled, which the admin console shows, and the BFF
+-- reads the same two defaults (app.wiki.offline.default-*).
+--
+-- Variables (both always passed): default_hour 0..23, default_keep 1..10.
 --
 -- It only reads, in one READ ONLY transaction, like export.sql.
 \set ON_ERROR_STOP 1
@@ -24,25 +29,33 @@ WITH brands AS (
     UNION
     SELECT domain FROM wiki_snapshot_state
      WHERE rebuild_requested_at IS NOT NULL OR rollback_requested_file IS NOT NULL
-), settings AS (
+), chosen AS (
     SELECT b.domain,
-           coalesce(st.nightly, true)         AS nightly,
-           coalesce(st.nightly_hour_utc, 3)   AS hour_utc,
-           st.after_publishes,
-           coalesce(st.keep_snapshots, 3)     AS keep,
-           st.rebuild_requested_at,
-           st.rollback_requested_file,
-           st.last_attempt_at,
-           date_trunc('day', now() AT TIME ZONE 'UTC')
-             + make_interval(hours => coalesce(st.nightly_hour_utc, 3)) AS today_slot_utc
+           (st.schedule_saved_at IS NOT NULL) AS saved,
+           st.nightly, st.nightly_hour_utc, st.after_publishes, st.keep_snapshots,
+           st.rebuild_requested_at, st.rollback_requested_file, st.last_attempt_at
       FROM brands b
       LEFT JOIN wiki_snapshot_state st ON st.domain = b.domain
+), settings AS (
+    SELECT c.domain,
+           CASE WHEN c.saved THEN c.nightly ELSE true END                           AS nightly,
+           CASE WHEN c.saved THEN c.nightly_hour_utc ELSE :default_hour::int END    AS hour_utc,
+           CASE WHEN c.saved THEN c.after_publishes END                             AS after_publishes,
+           CASE WHEN c.saved THEN c.keep_snapshots ELSE :default_keep::int END      AS keep,
+           c.rebuild_requested_at,
+           c.rollback_requested_file,
+           c.last_attempt_at
+      FROM chosen c
+), dated AS (
+    SELECT s.*,
+           date_trunc('day', now() AT TIME ZONE 'UTC') + make_interval(hours => s.hour_utc) AS today_slot_utc
+      FROM settings s
 ), slotted AS (
     SELECT s.*,
            (CASE WHEN s.today_slot_utc > (now() AT TIME ZONE 'UTC')
                  THEN s.today_slot_utc - interval '1 day'
                  ELSE s.today_slot_utc END) AT TIME ZONE 'UTC' AS latest_slot
-      FROM settings s
+      FROM dated s
 )
 SELECT coalesce(json_agg(json_build_object(
            'domain',        x.domain,

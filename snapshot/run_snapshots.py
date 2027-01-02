@@ -27,7 +27,7 @@ until something new is published.
 
 Before the wiki BFF has created wiki_snapshot_state (an older BFF), or when the plan cannot
 be read, the run falls back to the old rule: every brand, once a night, in the run that starts
-in the 03:00 UTC ten minutes. Reporting is best effort: a report that fails is printed and the
+in the first ten minutes of the fallback hour (the mesh's default hour unless set apart). Reporting is best effort: a report that fails is printed and the
 build stands. Nothing here writes to wiki_page or wiki_attachment or calls the wiki BFF, so a
 failed run never stands in the way of an edit.
 
@@ -37,8 +37,14 @@ Settings (environment):
   WIKI_SNAPSHOT_DIR         snapshots volume (default /snapshots)
   WIKI_SNAPSHOT_DOMAINS     comma-separated brands to build now, whatever the plan says (for a
                             manual run); default: the plan
-  WIKI_SNAPSHOT_KEEP        snapshots kept per brand when the plan gives none (default 3)
-  WIKI_SNAPSHOT_FALLBACK_HOUR  the UTC hour of the fallback nightly run (default 3)
+  WIKI_SNAPSHOT_KEEP        the mesh's default: snapshots kept per brand whose admin has not
+                            saved a schedule, and when there is no plan (1..10, default 3)
+  WIKI_SNAPSHOT_DEFAULT_HOUR  the mesh's default nightly hour (UTC, 0..23, default 3) for a brand
+                            whose admin has not saved a schedule
+  WIKI_SNAPSHOT_FALLBACK_HOUR  the UTC hour of the fallback nightly run (default: the default hour)
+  WIKI_SNAPSHOT_MAX_BYTES   the snapshots volume's size cap: a new snapshot that would take the
+                            volume past it is refused and the last good one stays served
+                            (0 or empty = no cap)
   WIKI_SNAPSHOT_LANGUAGE    ISO 639-3 language of the pages (default eng)
   WIKI_SNAPSHOT_WORK_DIR    scratch space for the export and the HTML tree (default: temp dir)
 """
@@ -169,8 +175,36 @@ def has_state_table(psql=PSQL) -> bool:
     return out.strip() == "t"
 
 
-def read_plan(psql=PSQL) -> list[dict]:
-    out = subprocess.run(psql + ["-f", str(HERE / "plan.sql")], check=True, capture_output=True, text=True,
+def _bounded(env, name: str, default: int, low: int, high: int) -> int:
+    """An integer setting from the environment, or ``default`` when it is unset, not a number
+    or out of ``low..high`` (printed, so a bad value in the Studio or a manifest is seen)."""
+    raw = str(env.get(name, "") or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = None
+    if value is None or not low <= value <= high:
+        print(json.dumps({"result": "setting_ignored", "name": name, "allowed": f"{low}..{high}"}), flush=True)
+        return default
+    return value
+
+
+def mesh_defaults(env) -> dict:
+    """The mesh's schedule defaults and size cap (set in the Studio, hugmesh-generator#1607)."""
+    hour = _bounded(env, "WIKI_SNAPSHOT_DEFAULT_HOUR", 3, 0, 23)
+    return {
+        "hour": hour,
+        "keep": _bounded(env, "WIKI_SNAPSHOT_KEEP", 3, 1, 10),
+        "fallback_hour": _bounded(env, "WIKI_SNAPSHOT_FALLBACK_HOUR", hour, 0, 23),
+        "max_bytes": _bounded(env, "WIKI_SNAPSHOT_MAX_BYTES", 0, 0, 1 << 50),
+    }
+
+
+def read_plan(psql=PSQL, default_hour: int = 3, default_keep: int = 3) -> list[dict]:
+    out = subprocess.run(psql + ["-v", f"default_hour={int(default_hour)}", "-v", f"default_keep={int(default_keep)}",
+                                 "-f", str(HERE / "plan.sql")], check=True, capture_output=True, text=True,
                          timeout=120).stdout
     lines = [line for line in out.splitlines() if line.strip()]
     plan = json.loads(lines[-1]) if lines else []
@@ -199,6 +233,7 @@ def report(entry: dict, psql=PSQL) -> None:
 
 def plan_for(env, psql, now) -> tuple[list[dict], bool]:
     """The brands to look at this run, and whether results can be reported."""
+    defaults = mesh_defaults(env)
     listed = [d.strip() for d in env.get("WIKI_SNAPSHOT_DOMAINS", "").split(",") if d.strip()]
     try:
         stateful = has_state_table(psql)
@@ -208,18 +243,19 @@ def plan_for(env, psql, now) -> tuple[list[dict], bool]:
         return [{"domain": d, "requested": True} for d in listed], stateful
     if stateful:
         try:
-            return [p for p in read_plan(psql)
+            return [p for p in read_plan(psql, defaults["hour"], defaults["keep"])
                     if p.get("requested") or p.get("scheduled") or p.get("publishes") or p.get("rollback_file")], True
         except (subprocess.SubprocessError, OSError, ValueError) as exc:
             print(json.dumps({"result": "fallback", "step": "plan", "error": type(exc).__name__}), flush=True)
-    if not fallback_due(now, int(env.get("WIKI_SNAPSHOT_FALLBACK_HOUR", "3"))):
+    if not fallback_due(now, defaults["fallback_hour"]):
         return [], False
     return [{"domain": d, "scheduled": True} for d in discover(psql)], False
 
 
 def run(env=os.environ, psql=PSQL, zimwriterfs="zimwriterfs", zimcheck="zimcheck", now=None) -> int:
     snapshots = Path(env.get("WIKI_SNAPSHOT_DIR", "/snapshots"))
-    default_keep = int(env.get("WIKI_SNAPSHOT_KEEP", "3"))
+    defaults = mesh_defaults(env)
+    default_keep = defaults["keep"]
     language = env.get("WIKI_SNAPSHOT_LANGUAGE", "eng")
     work_root = env.get("WIKI_SNAPSHOT_WORK_DIR") or None
     try:
@@ -254,7 +290,7 @@ def run(env=os.environ, psql=PSQL, zimwriterfs="zimwriterfs", zimcheck="zimcheck
                             domain=domain, input=str(src), snapshots_dir=str(snapshots), work_dir=work,
                             title=None, language=language, publisher="HugMesh", keep=keep, stamp=None,
                             allow_empty=False, timeout=1800, zimwriterfs=zimwriterfs, zimcheck=zimcheck,
-                            export_sha256=sha)
+                            export_sha256=sha, max_bytes=defaults["max_bytes"])
                         manifest = build_zim.build(args)
                         result.update(result="built", file=manifest["file"], pages=manifest["pages"],
                                       attachments=manifest["attachments"], pruned=manifest["pruned"])
